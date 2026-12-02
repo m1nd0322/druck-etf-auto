@@ -1,7 +1,7 @@
 from __future__ import annotations
 import pandas as pd
 from .data import make_universe, fetch_prices, get_date_range
-from .macro import compute_macro_regime, compute_rates_overlay, is_vix_spike
+from .macro import compute_macro_regime, compute_rates_overlay, is_vix_spike, macro_data_tickers
 from .portfolio import score_universe, allocate_weights, apply_risk_cuts, build_sleeve_map, resolve_regime_rotation, apply_sleeve_rotation, resolve_factor_preference
 
 
@@ -132,9 +132,36 @@ def run_once(cfg: dict, do_trade: bool=False, broker=None):
         if summary:
             provider_warnings.append({"scope": provider_name, **summary})
 
-    regime = compute_macro_regime(us_px, cfg['macro_filter']['thresholds'], cfg['macro_filter']['components'])
+    # 매크로 컴포넌트 원천 티커(UUP/HYG/IEF/^VIX/TLT, KR 벤치마크·현금)는
+    # 선택 유니버스에 없을 수 있으므로 별도로 확보한다. 유니버스에는 넣지 않는다.
+    macro_cfg = cfg.get('macro_filter', {}) or {}
+    macro_tickers = macro_data_tickers(macro_cfg)
+    macro_px = pd.concat([kr_px, us_px], axis=1)
+    macro_px = macro_px.loc[:, ~macro_px.columns.duplicated()]
+    missing_macro = [t for t in dict.fromkeys(macro_tickers.values()) if t and t not in macro_px.columns]
+    if missing_macro:
+        try:
+            extra_macro_px = fetch_prices(missing_macro, start, end, prefer=prefer, cache_dir=cache_dir, use_cache=use_cache)
+            if extra_macro_px is not None and not extra_macro_px.empty:
+                macro_px = pd.concat([macro_px, extra_macro_px], axis=1)
+                macro_px = macro_px.loc[:, ~macro_px.columns.duplicated()]
+                macro_summary = getattr(extra_macro_px, "attrs", {}).get("provider_warning_summary", {})
+                if macro_summary:
+                    provider_warnings.append({"scope": "macro", **macro_summary})
+            still_missing = [t for t in missing_macro if t not in macro_px.columns]
+            if still_missing:
+                print(f"[macro] macro data unavailable, components will be skipped: {', '.join(still_missing)}")
+        except Exception as exc:
+            print(f"[macro] macro data fetch failed ({', '.join(missing_macro)}): {exc}")
 
-    if is_vix_spike(us_px):
+    regime = compute_macro_regime(
+        macro_px,
+        macro_cfg.get('thresholds', {}),
+        macro_cfg.get('components', {}),
+        data_tickers=macro_cfg.get('data_tickers'),
+    )
+
+    if is_vix_spike(macro_px, ticker=macro_tickers["vix"]):
         # trading halt signal (execution path handles liquidation option)
         regime.details['vix_spike_halt'] = True
 
@@ -143,7 +170,7 @@ def run_once(cfg: dict, do_trade: bool=False, broker=None):
     state = regime.state
     sleeve_cfg = _combined_sleeve_cfg(cfg)
     sleeve_map_all = build_sleeve_map(all_px.columns, sleeve_cfg)
-    rates_overlay = compute_rates_overlay(all_px, cfg.get('macro_filter', {}).get('rates_overlay', {}))
+    rates_overlay = compute_rates_overlay(macro_px, macro_cfg.get('rates_overlay', {}), ticker=macro_tickers["rates"])
     factor_pref = resolve_factor_preference(cfg.get('selection', {}), state, rates_overlay=rates_overlay)
     scores = score_universe(
         all_px,

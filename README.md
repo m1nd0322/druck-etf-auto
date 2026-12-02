@@ -309,6 +309,16 @@ Important config sections:
 - `notifier` - Telegram notifications
 - `kiwoom` - broker execution settings
 
+### Macro inputs are fetched outside the universe
+
+`macro_filter` components are computed from their own tickers, not from the ETF
+selection universe. `macro_filter.data_tickers` (defaults: `UUP`, `HYG`, `IEF`,
+`^VIX`, `TLT`) and `macro_filter.thresholds.kr.benchmark_ticker` /
+`cash_ticker` name them, and `run_once` fetches any that the universe does not
+already contain. These tickers are never treated as investable candidates. If a
+feed is unavailable the matching component is reported as `nan` and the other
+components are re-weighted, exactly as before.
+
 ### Example beginner-safe mode
 
 ```yaml

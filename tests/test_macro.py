@@ -1,6 +1,6 @@
 import pandas as pd
 
-from druck.macro import compute_macro_regime, compute_rates_overlay, is_vix_spike
+from druck.macro import compute_macro_regime, compute_rates_overlay, is_vix_spike, macro_data_tickers
 
 
 def make_price_frame():
@@ -64,3 +64,53 @@ def test_compute_rates_overlay_detects_falling_rate_support():
     overlay = compute_rates_overlay(px, {"up_threshold": 0.02, "down_threshold": -0.02})
     assert overlay["direction"] == "falling"
     assert overlay["score"] > 0
+
+
+def test_macro_data_tickers_cover_defaults_and_kr_pair():
+    tickers = macro_data_tickers({
+        "thresholds": {"kr": {"benchmark_ticker": "069500.KS", "cash_ticker": "130730.KS"}},
+    })
+
+    assert tickers["usd"] == "UUP"
+    assert tickers["credit_hyg"] == "HYG"
+    assert tickers["credit_ief"] == "IEF"
+    assert tickers["vix"] == "^VIX"
+    assert tickers["rates"] == "TLT"
+    assert tickers["kr_benchmark"] == "069500.KS"
+    assert tickers["kr_cash"] == "130730.KS"
+
+
+def test_macro_data_tickers_accept_overrides():
+    tickers = macro_data_tickers({"data_tickers": {"usd": "DXJ", "vix": "VIXY"}})
+
+    assert tickers["usd"] == "DXJ"
+    assert tickers["vix"] == "VIXY"
+    assert tickers["credit_hyg"] == "HYG"
+
+
+def test_compute_macro_regime_uses_configured_ticker_names():
+    px = make_price_frame()
+    px = px.rename(columns={"UUP": "DXJ", "HYG": "ANGL", "IEF": "SHY", "^VIX": "VIXY", "TLT": "GOVT"})
+    thresholds = {"risk_on_score_min": 0.55, "risk_off_score_max": 0.45}
+    weights = {
+        "spy_trend_weight": 0.30,
+        "usd_mom_weight": 0.15,
+        "credit_weight": 0.20,
+        "vix_weight": 0.20,
+        "rates_weight": 0.15,
+    }
+    data_tickers = {"usd": "DXJ", "credit_hyg": "ANGL", "credit_ief": "SHY", "vix": "VIXY", "rates": "GOVT"}
+
+    regime = compute_macro_regime(px, thresholds, weights, data_tickers=data_tickers)
+
+    for key in ("usd_component", "credit_component", "vix_component", "rates_component"):
+        assert regime.details[key] == regime.details[key]  # not NaN
+    assert regime.state == "RISK_ON"
+
+
+def test_is_vix_spike_supports_custom_ticker():
+    idx = pd.date_range("2024-01-01", periods=40, freq="D")
+    px = pd.DataFrame({"VIXY": pd.Series([15.0] * 39 + [30.0], index=idx)})
+
+    assert is_vix_spike(px, ticker="VIXY") is True
+    assert is_vix_spike(px) is False

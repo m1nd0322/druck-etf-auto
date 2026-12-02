@@ -75,15 +75,27 @@ kiwoom:
 macro_filter:
   components:
     credit_weight: 0.2
+    kr_relative_weight: 0.0
+    kr_trend_weight: 0.0
     rates_weight: 0.15
     spy_trend_weight: 0.3
     usd_mom_weight: 0.15
     vix_weight: 0.2
+  # 매크로 지표 원천 티커. 선택 유니버스에 없어도 엔진이 항상 fetch한다.
+  data_tickers:
+    credit_hyg: HYG
+    credit_ief: IEF
+    rates: TLT
+    usd: UUP
+    vix: ^VIX
   enabled: true
   rates_overlay:
     down_threshold: -0.02
     up_threshold: 0.02
   thresholds:
+    kr:
+      benchmark_ticker: 069500.KS
+      cash_ticker: 130730.KS
     risk_off_score_max: 0.45
     risk_on_score_min: 0.55
 mode:

@@ -11,11 +11,40 @@ class MacroRegime:
     state: str  # RISK_ON|NEUTRAL|RISK_OFF
     details: Dict[str, float]
 
+# 매크로 지표 계산에 필요한 원천 티커. 선택 유니버스와 무관하게 항상 확보해야 한다.
+DEFAULT_MACRO_TICKERS: Dict[str, str] = {
+    "usd": "UUP",
+    "credit_hyg": "HYG",
+    "credit_ief": "IEF",
+    "vix": "^VIX",
+    "rates": "TLT",
+}
+
+def macro_data_tickers(macro_cfg: dict | None = None) -> Dict[str, str]:
+    """Return the tickers required to compute every macro component.
+
+    ``macro_cfg`` is the ``macro_filter`` config section: ``data_tickers`` may
+    override the defaults and ``thresholds.kr`` names the KR benchmark/cash
+    tickers.  Callers use this to make sure the macro inputs are fetched even
+    when they are not part of the investable universe.
+    """
+    macro_cfg = macro_cfg or {}
+    tickers: Dict[str, str] = dict(DEFAULT_MACRO_TICKERS)
+    for key, value in (macro_cfg.get("data_tickers") or {}).items():
+        if value:
+            tickers[str(key)] = str(value)
+    kr_cfg = (macro_cfg.get("thresholds") or {}).get("kr") or {}
+    if kr_cfg.get("benchmark_ticker"):
+        tickers["kr_benchmark"] = str(kr_cfg["benchmark_ticker"])
+    if kr_cfg.get("cash_ticker"):
+        tickers["kr_cash"] = str(kr_cfg["cash_ticker"])
+    return tickers
+
 def _clamp01(x: float) -> float:
     return float(max(0.0, min(1.0, x)))
 
-def is_vix_spike(px: pd.DataFrame, mult: float = 1.25) -> bool:
-    vix = px.get("^VIX")
+def is_vix_spike(px: pd.DataFrame, mult: float = 1.25, ticker: str = "^VIX") -> bool:
+    vix = px.get(ticker)
     if vix is None or len(vix.dropna()) < 30:
         return False
     v = vix.dropna()
@@ -23,9 +52,9 @@ def is_vix_spike(px: pd.DataFrame, mult: float = 1.25) -> bool:
     ma20 = float(v.rolling(20).mean().iloc[-1])
     return cur > ma20 * float(mult)
 
-def compute_rates_overlay(px: pd.DataFrame, cfg: dict | None = None) -> dict[str, Any]:
+def compute_rates_overlay(px: pd.DataFrame, cfg: dict | None = None, ticker: str = "TLT") -> dict[str, Any]:
     cfg = cfg or {}
-    tlt = px.get("TLT")
+    tlt = px.get(ticker)
     if tlt is None or len(tlt.dropna()) <= 260:
         return {"direction": "neutral", "score": 0.0, "trend_63d": 0.0, "trend_126d": 0.0}
     t = tlt.dropna()
@@ -43,9 +72,15 @@ def compute_rates_overlay(px: pd.DataFrame, cfg: dict | None = None) -> dict[str
     return {"direction": direction, "score": float(score), "trend_63d": trend_63d, "trend_126d": trend_126d}
 
 
-def compute_macro_regime(px: pd.DataFrame, thresholds: dict, weights: dict) -> MacroRegime:
+def compute_macro_regime(
+    px: pd.DataFrame,
+    thresholds: dict,
+    weights: dict,
+    data_tickers: dict | None = None,
+) -> MacroRegime:
     details: Dict[str, float] = {}
     kr_cfg = thresholds.get("kr", {}) if isinstance(thresholds.get("kr", {}), dict) else {}
+    tk = macro_data_tickers({"data_tickers": data_tickers or {}, "thresholds": thresholds})
 
     spy = px.get("SPY")
     spy_trend = np.nan
@@ -54,7 +89,7 @@ def compute_macro_regime(px: pd.DataFrame, thresholds: dict, weights: dict) -> M
         spy_trend = float(spy.dropna().iloc[-1] > s200) if not np.isnan(s200) else np.nan
     details["spy_trend"] = float(spy_trend) if not np.isnan(spy_trend) else np.nan
 
-    uup = px.get("UUP")
+    uup = px.get(tk["usd"])
     usd_component = np.nan
     if uup is not None and len(uup.dropna()) > 260:
         usd_mom = momentum_score(uup.dropna())
@@ -62,7 +97,7 @@ def compute_macro_regime(px: pd.DataFrame, thresholds: dict, weights: dict) -> M
             usd_component = _clamp01(0.5 - usd_mom)
     details["usd_component"] = float(usd_component) if not np.isnan(usd_component) else np.nan
 
-    hyg, ief = px.get("HYG"), px.get("IEF")
+    hyg, ief = px.get(tk["credit_hyg"]), px.get(tk["credit_ief"])
     credit_component = np.nan
     if hyg is not None and ief is not None:
         common = pd.concat([hyg, ief], axis=1).dropna()
@@ -72,7 +107,7 @@ def compute_macro_regime(px: pd.DataFrame, thresholds: dict, weights: dict) -> M
             credit_component = _clamp01(0.5 + (hyg_r - ief_r))
     details["credit_component"] = float(credit_component) if not np.isnan(credit_component) else np.nan
 
-    vix = px.get("^VIX")
+    vix = px.get(tk["vix"])
     vix_component = np.nan
     if vix is not None and len(vix.dropna()) > 120:
         v = vix.dropna()
@@ -83,7 +118,7 @@ def compute_macro_regime(px: pd.DataFrame, thresholds: dict, weights: dict) -> M
         vix_component = 0.6 * base + 0.4 * shock
     details["vix_component"] = float(vix_component) if not np.isnan(vix_component) else np.nan
 
-    tlt = px.get("TLT")
+    tlt = px.get(tk["rates"])
     rates_component = np.nan
     if tlt is not None and len(tlt.dropna()) > 260:
         m = momentum_score(tlt.dropna())
