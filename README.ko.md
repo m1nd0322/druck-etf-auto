@@ -272,6 +272,15 @@ Runtime events는 다음과 같은 운영 이슈를 기록합니다.
 - `notifier` - Telegram 알림
 - `kiwoom` - broker 실행 설정
 
+### 매크로 입력은 유니버스 밖에서도 수집됩니다
+
+`macro_filter` 구성요소는 ETF 선택 유니버스가 아니라 자체 티커로 계산됩니다.
+`macro_filter.data_tickers`(기본값: `UUP`, `HYG`, `IEF`, `^VIX`, `TLT`)와
+`macro_filter.thresholds.kr.benchmark_ticker` / `cash_ticker`가 그 티커를
+지정하며, `run_once`는 유니버스에 없는 티커를 따로 fetch합니다. 이 티커들은
+투자 후보로는 절대 포함되지 않습니다. 데이터를 받지 못하면 해당 구성요소만
+`nan`으로 표시되고 나머지 구성요소로 가중치가 재분배됩니다(기존 동작과 동일).
+
 ### 초심자에게 안전한 예시
 
 ```yaml

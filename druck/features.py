@@ -104,11 +104,30 @@ def capacity_penalty_score(prices: pd.Series, lookback: int = 63) -> float:
     return float(score)
 
 
+def _benchmark_on_asset_dates(asset: pd.Series, benchmark: pd.Series, max_gap: int = 10) -> pd.Series:
+    """Align a benchmark series onto the asset's own trading dates.
+
+    KR (asset) and US (benchmark) markets do not share every holiday, so the
+    raw intersection of the two calendars is always shorter than the requested
+    window and a 6-month relative return silently became NaN.  Carry the last
+    known benchmark close forward within a short gap and line it up on the
+    asset's dates instead.
+    """
+    try:
+        union = benchmark.index.union(asset.index)
+        return benchmark.reindex(union).sort_index().ffill(limit=max_gap).reindex(asset.index)
+    except (TypeError, ValueError):
+        # Non-comparable indexes: fall back to the shared labels as before.
+        return benchmark
+
+
 def relative_strength_vs_benchmark(prices: pd.Series, benchmark: pd.Series, lookback: int = 126) -> float:
-    if len(prices) < lookback + 1 or len(benchmark) < lookback + 1:
+    if prices is None or benchmark is None:
+        return float("nan")
+    if len(prices) < lookback + 1 or len(benchmark) < 2:
         return float("nan")
     p = prices.iloc[-(lookback + 1):]
-    b = benchmark.iloc[-(lookback + 1):]
+    b = _benchmark_on_asset_dates(p, benchmark.dropna(), max_gap=max(10, lookback // 10))
     aligned = pd.concat([p.rename("asset"), b.rename("benchmark")], axis=1).dropna()
     if len(aligned) < lookback + 1:
         return float("nan")
